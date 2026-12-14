@@ -341,6 +341,11 @@ rules with the approved 0.6.0 plan.
   is closed, the verified active provider still has usage demand; poll only that
   provider every 60 seconds, deduplicate requests and update countdowns locally.
   Existing stop-when-hidden rules still apply to inactive/unchecked providers.
+- Advance sidebar and status-bar reset countdowns from the same clock tick and
+  timestamp, including when reopening the sidebar. A minute transition must not
+  leave one surface showing 1m while the other shows 0m. Keep the existing
+  countdown formats and update without additional service requests.
+  Source: explicit screenshot correction, 2026-12-14.
 - Render unavailable/stale readings as a neutral dash with an explanation;
   never invent a zero, a reset or a provider confirmation. Reject late readings
   after provider, endpoint or credential changes.

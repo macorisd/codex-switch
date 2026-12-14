@@ -12,7 +12,7 @@
   let syncLoading = false;
   let quietSync = false;
   let account = { loading: true };
-  let countdownTimer = null;
+  let usageNow;
   let manageListKey = '';
   const send = message => vscode.postMessage(message);
   const isActive = provider => state?.provider === provider && state?.verified !== false && !state?.reloadRequired;
@@ -118,8 +118,8 @@
     list.hidden = false;
   }
 
-  function renderAccount() {
-    if (quietSync) return;
+  function renderAccount(clockOnly = false) {
+    if (quietSync && !clockOnly) return;
     $('chatgpt-plan').textContent = providerInfo('openai')?.subtitle || 'Your Plan';
     $('chatgpt-dot').classList.toggle('configured', account.configured === true);
     $('chatgpt-dot').classList.toggle('not-configured', account.configured === false);
@@ -130,7 +130,7 @@
         : account.configured === false ? (account.stale ? 'Not configured (out of date)' : 'Not configured') : 'Unavailable';
     $('chatgpt-usage').hidden = !account.configured;
     $('chatgpt-stale').hidden = !account.stale && account.usageAvailable !== false;
-    const now = Date.now();
+    const now = usageNow ?? Date.now();
     for (const [prefix, value, duration] of [['five-hour', account.fiveHour, 300], ['weekly', account.weekly, 10080]]) {
       $(prefix + '-value').closest('.usage-window').hidden = Array.isArray(account.windows) && !account.windows.some(w => w.durationMins === duration);
       const remaining = Number.isFinite(value?.remaining) ? value.remaining : null;
@@ -184,15 +184,6 @@
     $('banked-resets').textContent = Number.isInteger(account.bankedResets) ? String(account.bankedResets) : 'Unavailable';
   }
 
-  function updateCountdownTimer() {
-    clearInterval(countdownTimer);
-    countdownTimer = null;
-    if (!document.hidden) countdownTimer = setInterval(renderAccount, 60_000);
-  }
-  document.addEventListener('visibilitychange', updateCountdownTimer);
-  window.addEventListener('pagehide', () => clearInterval(countdownTimer));
-  updateCountdownTimer();
-
   function render() {
     if (!state) return;
     for (const provider of state.providers.filter(p => p.id !== 'openai')) cards.set(provider.id, apiCards.card(provider));
@@ -241,7 +232,10 @@
     if (!busy && !quietSync) send({ action: 'repairWindow' });
   });
   function receive(data) {
-    if (data.type === 'state') {
+    if (Number.isFinite(data.usageNow)) usageNow = data.usageNow;
+    if (data.type === 'usageClock') {
+      renderAccount(true);
+    } else if (data.type === 'state') {
       state = data.state; account = state.chatgpt || account; busy = data.busy;
       adoptProviderLayout(state.providerLayout, state.providerLayoutRevision || 0); render();
     } else if (data.type === 'apiState') {

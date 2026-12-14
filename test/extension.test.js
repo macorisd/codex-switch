@@ -178,6 +178,7 @@ function harness(options = {}) {
   const sandbox = {
     module: { exports: {} },
     __dirname: extensionRoot,
+    Date: class extends Date { static now() { return options.now?.() ?? Date.now(); } },
     setTimeout,
     clearTimeout,
     AbortController,
@@ -281,6 +282,60 @@ test('native usage starts before the sidebar opens and follows only the verified
     assert.equal(h.calls.filter(c => c.operation === 'usage').length, 2);
   } finally { h.dispose(); }
   assert(h.statusItems[0].disposed);
+});
+
+test('sidebar and native countdown share clock ticks across minute boundaries and reopening', async () => {
+  const start = Date.UTC(2026, 11, 14, 12), resetsAt = start / 1000 + 120;
+  let now = start, deliver;
+  const fiveHour = { remaining: 17, durationMins: 300, resetsAt };
+  const weekly = { remaining: 42, durationMins: 10080, resetsAt: resetsAt + 86400 };
+  const h = harness({ statusBar: true, now: () => now,
+    account: { configured: true, loading: false, windows: [fiveHour, weekly], fiveHour, weekly },
+    onPost: data => deliver?.(data) });
+  try {
+    const { window, document } = require('linkedom').parseHTML(h.view.webview.html);
+    deliver = data => { const event = new window.Event('message'); event.data = data; window.dispatchEvent(event); };
+    const context = vm.createContext({ window, document,
+      // A remote client clock can differ from its extension host.
+      Date: class extends Date { static now() { return now + 300000; } },
+      acquireVsCodeApi: () => ({ postMessage() {} }),
+      setInterval() { throw Error('The sidebar must use the shared clock'); },
+      clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+    });
+    for (const file of ['balance-alerts.js', 'usage-metrics.js', 'api-view.js', 'view.js'])
+      vm.runInContext(fs.readFileSync(path.join(extensionRoot, 'media', file), 'utf8'), context);
+    await h.receive({ action: 'ready' });
+    const clock = h.intervals.find(timer => timer.delay === 30000);
+    const requestsBefore = h.calls.length, accountsBefore = h.accountCalls.length;
+    for (const [elapsed, minutes] of [[0, 2], [1, 1], [59999, 1], [60000, 1]]) {
+      now = start + elapsed; clock.listener();
+      assert.match(h.statusItems[0].text, new RegExp('5h 17% · ' + minutes + 'm'));
+      assert.equal(document.getElementById('five-hour-countdown').textContent, 'Resets in ' + minutes + 'm');
+      const remainingMinutes = Math.floor((weekly.resetsAt * 1000 - now) / 60000);
+      assert.equal(document.getElementById('weekly-countdown').textContent,
+        'Resets in 1d ' + remainingMinutes % 60 + 'm');
+      // A separate UI render must retain that same clock sample.
+      document.getElementById('sync-all').click();
+      assert.equal(document.getElementById('five-hour-countdown').textContent, 'Resets in ' + minutes + 'm');
+    }
+    assert.equal(h.calls.length, requestsBefore); assert.equal(h.accountCalls.length, accountsBefore);
+    deliver({ type: 'syncLoading', loading: true, quiet: true });
+    now = start + 60001; clock.listener();
+    assert.match(document.getElementById('five-hour-countdown').textContent, /few seconds/);
+    assert.equal(document.getElementById('five-hour-value').textContent, '17%');
+    deliver({ type: 'syncLoading', loading: false });
+    h.setVisible(false); now = start + 60001;
+    const messageCount = h.messages.length; clock.listener();
+    assert.equal(h.messages.length, messageCount, 'closed sidebar receives no clock work');
+    assert.match(h.statusItems[0].text, /5h 17% · 0m/);
+    h.setVisible(true);
+    for (let i = 0; i < 8; i++) await tick();
+    for (const elapsed of [60002, 120000, 120001]) {
+      now = start + elapsed; clock.listener();
+      assert.match(h.statusItems[0].text, /5h 17% · 0m/);
+      assert.match(document.getElementById('five-hour-countdown').textContent, /few seconds/);
+    }
+  } finally { h.dispose(); }
 });
 
 test('open sidebar reuses pending usage and closing it retains only active-provider demand', async () => {

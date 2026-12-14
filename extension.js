@@ -107,7 +107,12 @@ class Selector {
     const state = this.api?.sessions.get(id); if (state) state.balance = null;
     this.usage?.invalidate(id);
   }
-  renderUsage() { this.statusBar?.render(this.activeProvider, this.usage?.get(this.activeProvider)); }
+  renderUsage(now = Date.now()) {
+    if (!this.statusBar) return;
+    this.usageNow = now;
+    this.statusBar?.render(this.activeProvider, this.usage?.get(this.activeProvider), now);
+    if (this.viewVisible) void this.post({ type: 'usageClock' });
+  }
   usageChanged(id) {
     const reading = this.usage.get(id);
     if (id === 'openai' && reading) {
@@ -150,7 +155,7 @@ class Selector {
       this.refreshMessages.set(`${value.type}:${value.provider || ''}`, value);
       return Promise.resolve();
     }
-    return this.view?.webview.postMessage(value);
+    return this.view?.webview.postMessage({ ...value, usageNow: this.usageNow });
   }
   reconcilePolling() {
     if (this.viewVisible && this.providerLayout().some(p => p.visible)) {
