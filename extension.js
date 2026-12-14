@@ -107,11 +107,13 @@ class Selector {
     const state = this.api?.sessions.get(id); if (state) state.balance = null;
     this.usage?.invalidate(id);
   }
-  renderUsage(now = Date.now()) {
+  renderUsage(now = Date.now(), publishClock = true) {
     if (!this.statusBar) return;
     this.usageNow = now;
-    this.statusBar?.render(this.activeProvider, this.usage?.get(this.activeProvider), now);
-    if (this.viewVisible) void this.post({ type: 'usageClock' });
+    const reading = this.refreshUsage?.provider === this.activeProvider
+      ? this.refreshUsage.reading : this.usage?.get(this.activeProvider);
+    this.statusBar.render(this.activeProvider, reading, now);
+    if (this.viewVisible && publishClock) void this.post({ type: 'usageClock' });
   }
   usageChanged(id) {
     const reading = this.usage.get(id);
@@ -255,7 +257,10 @@ class Selector {
     // Do not start a poll over startup or an explicit credential/model action.
     if (!manual && (this.accountRequest || this.api.pending.size)) return;
     this.busy = true;
-    if (!manual) this.refreshMessages = new Map();
+    if (!manual) {
+      this.refreshMessages = new Map();
+      if (this.statusBar) this.refreshUsage = { provider: this.activeProvider, reading: this.usage?.get(this.activeProvider) };
+    }
     try {
       await this.post({ type: 'syncLoading', loading: true, quiet: !manual });
       await this.update();
@@ -268,6 +273,10 @@ class Selector {
       await this.update(false);
       const updates = this.refreshMessages ? [...this.refreshMessages.values()] : undefined;
       this.refreshMessages = null;
+      if (this.refreshUsage) {
+        this.refreshUsage = null;
+        this.renderUsage(Date.now(), false);
+      }
       this.busy = false;
       await this.post({ type: 'syncLoading', loading: false, updates });
     }

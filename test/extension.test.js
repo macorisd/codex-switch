@@ -289,9 +289,11 @@ test('sidebar and native countdown share clock ticks across minute boundaries an
   let now = start, deliver;
   const fiveHour = { remaining: 17, durationMins: 300, resetsAt };
   const weekly = { remaining: 42, durationMins: 10080, resetsAt: resetsAt + 86400 };
-  const h = harness({ statusBar: true, now: () => now,
-    account: { configured: true, loading: false, windows: [fiveHour, weekly], fiveHour, weekly },
-    onPost: data => deliver?.(data) });
+  let currentAccount = { configured: true, loading: false, windows: [fiveHour, weekly], fiveHour, weekly };
+  const hang = [];
+  const h = harness({ statusBar: true, now: () => now, hangActions: hang,
+    accountRead: async () => currentAccount, onPost: data => deliver?.(data) });
+  h.selector.usage.now = () => now;
   try {
     const { window, document } = require('linkedom').parseHTML(h.view.webview.html);
     deliver = data => { const event = new window.Event('message'); event.data = data; window.dispatchEvent(event); };
@@ -335,6 +337,22 @@ test('sidebar and native countdown share clock ticks across minute boundaries an
       assert.match(h.statusItems[0].text, /5h 17% · 0m/);
       assert.match(document.getElementById('five-hour-countdown').textContent, /few seconds/);
     }
+    // A new reset must stay buffered on both surfaces until every provider settles.
+    now = start + 180000;
+    const renewed = { ...fiveHour, resetsAt: resetsAt + 18000 };
+    currentAccount = { ...currentAccount, fiveHour: renewed, windows: [renewed, weekly] };
+    hang.push('usage');
+    const refresh = h.selector.syncAll(false);
+    for (let i = 0; i < 8; i++) await tick();
+    assert(h.pendingBackend.length > 0);
+    clock.listener();
+    assert.match(h.statusItems[0].text, /5h 17% · 0m/);
+    assert.match(document.getElementById('five-hour-countdown').textContent, /few seconds/);
+    hang.length = 0;
+    for (const task of h.pendingBackend.splice(0)) task.respond();
+    await refresh;
+    assert.match(h.statusItems[0].text, /5h 17% · 4h 59m/);
+    assert.equal(document.getElementById('five-hour-countdown').textContent, 'Resets in 4h 59m');
   } finally { h.dispose(); }
 });
 
