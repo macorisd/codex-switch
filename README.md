@@ -64,6 +64,7 @@ the matching GitHub Release, including its installable VSIX and checksum.
 
 | Version | Changes |
 | --- | --- |
+| 0.6.1 | Synchronize sidebar and status-bar reset countdowns from one shared clock. |
 | [0.6.0](https://github.com/macorisd/codex-switch/releases/tag/v0.6.0) | Show the verified workspace provider's remaining usage in the status bar, share live metrics with its card, and add Z.AI quota and MiMo balance/Token Plan readings. |
 | [0.5.5](https://github.com/macorisd/codex-switch/releases/tag/v0.5.5) | Confirm restored Codex clients after cold startup, preserve saved providers when Codex activates first, and retain folderless-window selections. |
 | [0.5.4](https://github.com/macorisd/codex-switch/releases/tag/v0.5.4) | Confirm the correct Codex account and provider in SSH workspaces, share encrypted API keys without storing them on headless servers, discover compatible Python and preserve ordinary Codex startup. |

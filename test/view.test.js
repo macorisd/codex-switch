@@ -412,7 +412,7 @@ test('ChatGPT time markers track each window on countdown ticks without requests
   assert.equal(h.$('five-hour-now').getAttribute('aria-hidden'),'true');
   const count = h.messages.length;
   h.setNow(now+60_000);
-  h.intervals[0]();
+  h.receive({type:'usageClock',usageNow:now+60_000});
   assert(Math.abs(position('five-hour')-(149/300*100))<1e-8);
   assert(Math.abs(position('weekly')-(2519/10080*100))<1e-8);
   assert.equal(h.messages.length,count);
