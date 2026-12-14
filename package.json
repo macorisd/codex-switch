@@ -2,7 +2,7 @@
   "name": "codex-provider-switch",
   "displayName": "Codex Switch",
   "description": "Switch Codex between ChatGPT and nine API-key providers from the VS Code sidebar.",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "publisher": "macor-local",
   "license": "GPL-3.0-only",
   "repository": {
@@ -46,7 +46,7 @@
         {
           "id": "codexSwitch",
           "title": "Codex Switch",
-          "icon": "media/sidebar.svg"
+          "icon": "$(codex-switch-sidebar)"
         }
       ]
     },
@@ -72,6 +72,13 @@
       }
     ],
     "icons": {
+      "codex-switch-sidebar": {
+        "description": "Codex Switch rosette and gear",
+        "default": {
+          "fontPath": "./media/sidebar.woff",
+          "fontCharacter": "\\E900"
+        }
+      },
       "codex-switch-openai": {
         "description": "openai provider",
         "default": {

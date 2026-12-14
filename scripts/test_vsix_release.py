@@ -68,6 +68,8 @@ class PackageTests(unittest.TestCase):
         extras = {'extension/' + name: b'fixture' for name in names}
         for source in (root / 'media/status-icons').iterdir():
             extras['extension/media/status-icons/' + source.name] = source.read_bytes()
+        for name in ['sidebar.svg', 'sidebar.woff']:
+            extras['extension/media/' + name] = (root / 'media' / name).read_bytes()
         manifest = json.loads((root / 'package.json').read_text('utf-8'))
         extras['extension/package.json'] = json.dumps(manifest).encode()
         tag = 'v' + manifest['version']
@@ -75,6 +77,17 @@ class PackageTests(unittest.TestCase):
         for missing in ['extension/usage-status.js', 'extension/backend/usage_metrics.py', 'extension/media/status-icons/openai.svg']:
             with self.assertRaisesRegex(ValueError, 'usage support|icon declarations'):
                 release.verify_vsix(package(manifest['version'], extra={k:v for k,v in extras.items() if k != missing}), tag)
+        for name in ['extension/media/sidebar.svg', 'extension/media/sidebar.woff']:
+            with self.assertRaisesRegex(ValueError, 'Activity Bar'):
+                release.verify_vsix(package(manifest['version'], extra={k:v for k,v in extras.items() if k != name}), tag)
+        changed = copy.deepcopy(manifest)
+        changed['contributes']['viewsContainers']['activitybar'][0]['icon'] = 'media/sidebar.svg'
+        with self.assertRaisesRegex(ValueError, 'Activity Bar'):
+            release.verify_vsix(package(manifest['version'], extra={**extras,
+                'extension/package.json': json.dumps(changed).encode()}), tag)
+        with self.assertRaisesRegex(ValueError, 'Activity Bar icon font'):
+            release.verify_vsix(package(manifest['version'], extra={**extras,
+                'extension/media/sidebar.woff': b'not-a-font'}), tag)
         extras['extension/media/status-icons/providers.woff'] = b'not-a-font'
         with self.assertRaisesRegex(ValueError, 'icon font'):
             release.verify_vsix(package(manifest['version'], extra=extras), tag)

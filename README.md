@@ -64,6 +64,7 @@ the matching GitHub Release, including its installable VSIX and checksum.
 
 | Version | Changes |
 | --- | --- |
+| 0.6.2 | Restore the custom Activity Bar logo during SSH startup using a bundled theme icon font. |
 | 0.6.1 | Synchronize sidebar and status-bar reset countdowns from one shared clock. |
 | [0.6.0](https://github.com/macorisd/codex-switch/releases/tag/v0.6.0) | Show the verified workspace provider's remaining usage in the status bar, share live metrics with its card, and add Z.AI quota and MiMo balance/Token Plan readings. |
 | [0.5.5](https://github.com/macorisd/codex-switch/releases/tag/v0.5.5) | Confirm restored Codex clients after cold startup, preserve saved providers when Codex activates first, and retain folderless-window selections. |
@@ -116,10 +117,11 @@ isolated temporary identities and disable installed site-packages.
    npm run package
    ```
 
-   The status-bar font is already bundled. To regenerate it after editing its
-   SVG sources, install the development-only dependency with
+   The Activity Bar and status-bar fonts are already bundled. To regenerate them
+   after editing their SVG sources, install the development-only dependency with
    `python -m pip install -r scripts/requirements-icons.txt`, then run
-   `python scripts/build-status-icons.py`. Installed extensions need neither
+   `python scripts/build-status-icons.py` after `npm run brand` and before
+   packaging. Installed extensions need neither
    fontTools nor this generation step.
 
 4. Install the resulting VSIX in the VS Code profile you are testing:

@@ -156,6 +156,20 @@ def verify_vsix(content, tag):
                         or 'extension/media/status-icons/' + provider + '.svg' not in files):
                     raise ValueError('VSIX is missing provider icon declarations or vector sources')
 
+        if tuple(map(int, manifest['version'].split('.'))) >= (0, 6, 2):
+            contributes = manifest.get('contributes', {})
+            container = next((v for v in contributes.get('viewsContainers', {}).get('activitybar', [])
+                if v.get('id') == 'codexSwitch'), {})
+            icon = contributes.get('icons', {}).get('codex-switch-sidebar', {}).get('default', {})
+            if (container.get('icon') != '$(codex-switch-sidebar)'
+                    or icon.get('fontPath') != './media/sidebar.woff'
+                    or icon.get('fontCharacter') != '\\E900'
+                    or 'extension/media/sidebar.woff' not in files
+                    or 'extension/media/sidebar.svg' not in files):
+                raise ValueError('VSIX is missing its self-contained Activity Bar theme icon')
+            if archive.read('extension/media/sidebar.woff')[:4] != b'wOFF':
+                raise ValueError('Invalid Activity Bar icon font')
+
 
 def checksum(content, name):
     return f'{hashlib.sha256(content).hexdigest()}  {name}\n'.encode('ascii')

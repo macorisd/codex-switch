@@ -39,8 +39,10 @@ const banner = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320
   <rect x=".5" y=".5" width="1199" height="319" rx="24" fill="none" stroke="#E9E7EC"/>
 </svg>
 `;
+const sidebarScale = 22 / 998;
+const sidebarOffset = 1 - 128 * sidebarScale;
 const sidebar = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-  <path fill="currentColor" fill-rule="evenodd" transform="translate(1 1) scale(${22 / 998}) translate(-128 -128)" d="${geometry}"/>
+  <path fill="currentColor" fill-rule="evenodd" transform="matrix(${sidebarScale} 0 0 ${sidebarScale} ${sidebarOffset} ${sidebarOffset})" d="${geometry}"/>
 </svg>
 `;
 fs.writeFileSync(path.join(root, 'docs/banner.svg'), banner);

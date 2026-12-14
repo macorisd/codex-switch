@@ -439,9 +439,14 @@ Source: user-supplied logo and explicit instructions, 2026-11-07.
   existing brand generator. This supersedes the previous switching motif and
   the initial fade and the subsequently too-prominent narrow fade rejected by
   the user on 2026-11-15.
-- Use a transparent monochrome SVG for the VS Code Activity Bar, with the gear
-  expressed as negative space. It replaces the original two-arrow symbol and
-  follows the editor's icon color in both light and dark themes.
+- Preserve the custom rosette/gear logo in the Activity Bar, including during
+  SSH startup. Register it as a theme icon backed by a bundled WOFF glyph, using
+  the same vector geometry and negative-space gear as the monochrome SVG source.
+  VS Code can retain a theme-icon reference when restoring a remote window; it
+  drops cached file-based SVG icon references there. Keep theme colors and ship
+  the font in the VSIX, without runtime generation, downloads or a generic icon
+  replacement. Source: explicit SSH startup request and Colab comparison,
+  2026-12-14, superseding the SVG-file requirement for the displayed icon.
 
 ## Credentials and verification
 
