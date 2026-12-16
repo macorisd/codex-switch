@@ -1,6 +1,7 @@
 name: Release version on merge
 on:
-  pull_request_target:
+  # The standard closed event works under public-repository Actions defaults.
+  pull_request:
     types: [closed]
     branches: ["main"]
 permissions:
@@ -65,6 +66,7 @@ jobs:
                   ref = api('GET', f'/repos/{repo}/git/ref/tags/{urllib.parse.quote(tag, safe="")}')
               except urllib.error.HTTPError as error:
                   if error.code == 404:
+                      error.close()
                       return None
                   raise
               return peel(api, repo, ref['object'])

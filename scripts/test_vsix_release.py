@@ -153,16 +153,19 @@ class PublicationTests(unittest.TestCase):
     def test_trusted_workflow_resolves_only_the_matching_merged_tag(self):
         head = 'b' * 40
         metadata = {'schema': 1, 'tagPrefix': 'v', 'mainBranch': 'main', 'branch': 'fix/logo', 'version': '0.1.2'}
-        pr = {'merged': True, 'merge_commit_sha': SHA, 'head': {'sha': head, 'ref': 'fix/logo', 'repo': {'full_name': release.REPO}}, 'body': '<!-- release-metadata '+json.dumps(metadata)+' -->'}
-        def api(method, path, data=None):
-            if '/actions/runs/' in path:
-                return {'conclusion': 'success', 'event': 'pull_request_target', 'path': '.github/workflows/version-release.yml', 'head_repository': {'full_name': release.REPO}, 'head_sha': head}
-            if '/commits/' in path:
-                return [{'merged_at': '2026-11-07', 'base': {'ref': 'main'}, 'number': 2}]
-            return pr
-        with patch.object(release, 'api', side_effect=api), patch.object(release, 'verified_commit', return_value=SHA), patch.object(release, 'release_for', return_value=None):
-            result = release.resolve({'repository': {'full_name': release.REPO}, 'workflow_run': {'id': 4}})
-        self.assertEqual(result, {'skip': 'false', 'tag': TAG, 'sha': SHA, 'version': '0.1.2'})
+        pr = {'merged': True, 'merge_commit_sha': SHA, 'head': {'sha': head, 'ref': 'fix/logo', 'repo': {'full_name': release.REPO}}, 'base': {'ref': 'main', 'repo': {'full_name': release.REPO}}, 'body': '<!-- release-metadata '+json.dumps(metadata)+' -->'}
+        for trigger, run_sha in [('pull_request', SHA), ('pull_request', head), ('pull_request_target', head)]:
+            with self.subTest(trigger=trigger, run_sha=run_sha):
+                def api(method, path, data=None):
+                    if '/actions/runs/' in path:
+                        return {'conclusion': 'success', 'event': trigger, 'path': '.github/workflows/version-release.yml', 'head_repository': {'full_name': release.REPO}, 'head_sha': run_sha}
+                    if '/commits/' in path:
+                        self.assertIn('/commits/' + run_sha + '/', path)
+                        return [{'merged_at': '2026-11-07', 'base': {'ref': 'main'}, 'number': 2}]
+                    return pr
+                with patch.object(release, 'api', side_effect=api), patch.object(release, 'verified_commit', return_value=SHA), patch.object(release, 'release_for', return_value=None):
+                    result = release.resolve({'repository': {'full_name': release.REPO}, 'workflow_run': {'id': 4}})
+                self.assertEqual(result, {'skip': 'false', 'tag': TAG, 'sha': SHA, 'version': '0.1.2'})
 
     def test_partial_release_refuses_to_replace_a_different_existing_vsix(self):
         previous = package(extra={'extension/extension.js': b'different'})
@@ -204,10 +207,31 @@ class PublicationTests(unittest.TestCase):
 
     def test_untrusted_workflow_run_is_rejected(self):
         event = {'repository': {'full_name': release.REPO}, 'workflow_run': {'id': 4}}
-        run = {'conclusion': 'success', 'event': 'pull_request', 'path': '.github/workflows/other.yml', 'head_repository': {'full_name': release.REPO}}
-        with patch.object(release, 'api', return_value=run):
-            with self.assertRaisesRegex(ValueError, 'trusted'):
-                release.resolve(event)
+        run = {'conclusion': 'success', 'event': 'pull_request', 'path': '.github/workflows/version-release.yml', 'head_repository': {'full_name': release.REPO}, 'head_sha': SHA}
+        for change in [{'conclusion': 'failure'}, {'event': 'issue_comment'},
+                       {'path': '.github/workflows/other.yml'}, {'head_repository': {'full_name': 'outside/fork'}}]:
+            with self.subTest(change=change), patch.object(release, 'api', return_value={**run, **change}):
+                with self.assertRaisesRegex(ValueError, 'trusted'):
+                    release.resolve(event)
+
+    def test_withdrawn_unmarked_or_unrelated_prs_never_resolve_a_release(self):
+        head = 'b' * 40
+        metadata = {'schema': 1, 'tagPrefix': 'v', 'mainBranch': 'main', 'branch': 'fix/logo', 'version': '0.1.2'}
+        pr = {'merged': True, 'merge_commit_sha': SHA, 'head': {'sha': head, 'ref': 'fix/logo', 'repo': {'full_name': release.REPO}}, 'base': {'ref': 'main', 'repo': {'full_name': release.REPO}}, 'body': '<!-- release-metadata '+json.dumps(metadata)+' -->'}
+        run = {'conclusion': 'success', 'event': 'pull_request', 'path': '.github/workflows/version-release.yml', 'head_repository': {'full_name': release.REPO}, 'head_sha': SHA}
+        for change in [{'merged': False}, {'body': ''}, {'head': {**pr['head'], 'repo': {'full_name': 'outside/fork'}}},
+                       {'head': {**pr['head'], 'sha': 'c' * 40}, 'merge_commit_sha': 'd' * 40},
+                       {'base': {'ref': 'main', 'repo': {'full_name': 'outside/fork'}}}]:
+            with self.subTest(change=change):
+                def api(method, path, data=None):
+                    if '/actions/runs/' in path:
+                        return run
+                    if '/commits/' in path:
+                        return [{'merged_at': '2026-11-07', 'base': {'ref': 'main'}, 'number': 2}]
+                    return {**pr, **change}
+                with patch.object(release, 'api', side_effect=api), patch.object(release, 'verified_commit') as verify, patch.object(release, 'release_for') as lookup:
+                    self.assertEqual(release.resolve({'repository': {'full_name': release.REPO}, 'workflow_run': {'id': 4}}), {'skip': 'true'})
+                    verify.assert_not_called(); lookup.assert_not_called()
 
     def test_readme_is_not_updated_before_release_is_published(self):
         with patch.object(release, 'verified_commit', return_value=SHA), patch.object(release, 'release_for', return_value={'draft': True}), patch.object(release, 'api') as api:
