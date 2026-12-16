@@ -182,7 +182,7 @@ def resolve(event):
         raise ValueError('Unexpected repository')
     if 'workflow_run' in event:
         run = api('GET', f'/actions/runs/{int(event["workflow_run"]["id"])}')
-        if (run['conclusion'] != 'success' or run['event'] != 'pull_request_target'
+        if (run['conclusion'] != 'success' or run['event'] not in ('pull_request', 'pull_request_target')
                 or run['path'] != '.github/workflows/version-release.yml'
                 or run['head_repository']['full_name'] != REPO):
             raise ValueError('Expected a trusted successful tag workflow')
@@ -193,8 +193,11 @@ def resolve(event):
                 continue
             pr = api('GET', f'/pulls/{int(candidate["number"])}')
             markers = MARKER.findall(pr.get('body') or '')
-            if (not pr.get('merged') or pr['head']['sha'] != run['head_sha']
-                    or pr['head']['repo']['full_name'] != REPO or len(markers) != 1):
+            # Closed pull_request runs can point to the merge commit instead of the PR head.
+            if (not pr.get('merged') or run['head_sha'] not in (pr['head']['sha'], pr['merge_commit_sha'])
+                    or pr['head']['repo']['full_name'] != REPO
+                    or pr['base']['ref'] != 'main' or pr['base']['repo']['full_name'] != REPO
+                    or len(markers) != 1):
                 continue
             metadata = json.loads(markers[0])
             if (metadata.get('schema') != 1 or metadata.get('tagPrefix') != 'v'
