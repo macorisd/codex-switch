@@ -179,8 +179,8 @@ function harness(options = {}) {
     module: { exports: {} },
     __dirname: extensionRoot,
     Date: class extends Date { static now() { return options.now?.() ?? Date.now(); } },
-    setTimeout,
-    clearTimeout,
+    setTimeout: options.clock?.setTimeout || setTimeout,
+    clearTimeout: options.clock?.clearTimeout || clearTimeout,
     AbortController,
     setInterval: (listener, delay) => {
       const timer = { listener, delay };
@@ -194,8 +194,12 @@ function harness(options = {}) {
       if (name === 'vscode') return vscode;
       if (name === './workspace-runtime') return { WorkspaceRuntime: class {
         constructor(vscode, context, request) { this.request = request; }
-        async initialize() {}
-        async status() { return { ...await this.request({ action: 'status', includeDeepSeek: false }), verified: true, ...options.runtimeStatus }; }
+        async initialize() { await options.prepare; }
+        async status() {
+          await this.prepared;
+          if (options.readStatus) return options.readStatus();
+          return { ...await this.request({ action: 'status', includeDeepSeek: false }), verified: true, ...options.runtimeStatus };
+        }
         async reload() { await vscode.commands.executeCommand('workbench.action.reloadWindow'); }
         async openPendingChat() {}
       } };
@@ -384,6 +388,180 @@ test('unknown workspace status never attributes usage or starts provider reads',
 });
 const apiMessage = (provider, operation, extra = {}) => ({ action: 'api', provider, operation, ...extra });
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+// Only drive the startup timers; connector deadlines retain their real clock.
+function startupClock() {
+  const timers = new Set();
+  return {
+    timers,
+    setTimeout: (listener, delay) => {
+      if (![1000, 5000, 10000].includes(delay)) return setTimeout(listener, delay);
+      const timer = { listener, delay, unref() {} }; timers.add(timer); return timer;
+    },
+    clearTimeout: timer => { if (!timers.delete(timer)) clearTimeout(timer); },
+    async fire(delay) {
+      const timer = [...timers].find(t => t.delay === delay);
+      assert(timer, `expected a ${delay}ms startup timer`);
+      timers.delete(timer); await timer.listener();
+    },
+  };
+}
+const settle = async () => { for (let i = 0; i < 12; i++) await tick(); };
+
+test('startup recovery waits for preparation and all initial visible provider loads before its 5s grace', async () => {
+  let prepare, account;
+  const clock = startupClock(), options = { clock, runtimeStatus: { verified: false, provider: null },
+    prepare: new Promise(r => { prepare = r; }), hangActions: ['refresh'],
+    accountRead: () => new Promise(r => { account = r; }),
+    globalValues: { providerLayout: layout(['deepseek']) } };
+  const h = harness(options);
+  try {
+    await settle(); assert.equal(clock.timers.size, 0); assert.equal(h.calls.length, 0);
+    prepare(); await settle();
+    assert.equal(h.pendingBackend.length, 1);
+    assert.equal(clock.timers.size, 0, 'not ready while credentials/catalog are loading');
+    options.hangActions.length = 0; h.pendingBackend.shift().respond(); await settle();
+    assert.equal(clock.timers.size, 0, 'not ready while the initial account read is loading');
+    options.accountRead = async () => ({ configured: true });
+    account({ configured: true }); await settle();
+    assert.deepEqual([...clock.timers].map(t => t.delay), [5000]);
+    const before = h.calls.length;
+    await clock.fire(5000);
+    assert(h.calls.length > before, 'first attempt refreshes configuration and visible providers');
+    assert.deepEqual([...clock.timers].map(t => t.delay), [10000]);
+    await clock.fire(10000);
+    assert.equal(clock.timers.size, 0, 'no third retry or infinite reload loop');
+    assert.equal(h.selector.startupAttempts, 2);
+    assert(!h.calls.includes('workbench.action.reloadWindow'));
+    assert.equal(h.selector.activeProvider, null, 'saved preference is never confirmation');
+  } finally { h.dispose(); }
+});
+
+test('closed sidebar recovers on either retry and immediately populates only its verified provider usage', async () => {
+  for (const id of ['openai', 'deepseek', 'openrouter']) for (const attempt of [1, 2]) {
+    const clock = startupClock(), options = { clock, noView: true, statusBar: true,
+      runtimeStatus: { verified: false, provider: null },
+      account: { configured: true, windows: [{ remaining: 73, durationMins: 300 }] } };
+    const h = harness(options);
+    try {
+      await settle();
+      assert.match(h.statusItems[0].text, /Codex Switch/);
+      assert.equal(h.calls.filter(c => c.operation).length, 0);
+      if (attempt === 2) await clock.fire(5000);
+      options.runtimeStatus = { verified: true, provider: id };
+      await clock.fire(attempt === 1 ? 5000 : 10000);
+      assert.match(h.statusItems[0].text, id === 'openai' ? /Codex 5h 73%/ : new RegExp(`${id === 'deepseek' ? 'DeepSeek' : 'OpenRouter'} USD 2.00`));
+      assert.equal(clock.timers.size, 0);
+      assert(h.calls.filter(c => c.operation).every(c => c.provider === id && c.operation === 'usage'));
+      assert.equal(h.accountCalls.length, id === 'openai' ? 1 : 0);
+      assert(!h.calls.includes('workbench.action.reloadWindow'));
+    } finally { h.dispose(); }
+  }
+});
+
+test('manual confirmation cancels startup recovery and disposal suppresses queued callbacks and late reads', async () => {
+  const clock = startupClock(), options = { clock, statusBar: true, noView: true,
+    runtimeStatus: { verified: false, provider: null } };
+  const h = harness(options);
+  await settle();
+  const queued = [...clock.timers][0].listener;
+  options.runtimeStatus = { verified: true, provider: 'deepseek' };
+  await h.updateConfiguration(); await settle();
+  assert.equal(clock.timers.size, 0);
+  const count = h.calls.length;
+  await queued(); assert.equal(h.calls.length, count);
+  options.runtimeStatus = { verified: false, provider: null };
+  await h.updateConfiguration(); h.selector.scheduleStartupRefresh(5000);
+  const after = [...clock.timers][0].listener;
+  h.dispose(); assert.equal(clock.timers.size, 0);
+  await after(); await h.updateConfiguration(); assert.equal(h.calls.length, count + 1);
+});
+
+test('visible startup recovery refreshes a failed usage cache and publishes the same balance to card and native bar', async () => {
+  const clock = startupClock(), failures = ['usage'];
+  const options = { clock, statusBar: true, failActions: failures,
+    runtimeStatus: { verified: false, provider: null }, globalValues: { providerLayout: layout(['deepseek']) } };
+  const h = harness(options);
+  try {
+    await settle();
+    assert.equal(h.selector.usage.get('deepseek').status, 'unavailable');
+    failures.length = 0; options.runtimeStatus = { verified: true, provider: 'deepseek' };
+    await clock.fire(5000);
+    assert.match(h.statusItems[0].text, /DeepSeek USD 2.00/);
+    assert.equal(h.messages.filter(m => m.type === 'apiState' && m.provider === 'deepseek').at(-1).state.balance.total, 2);
+    assert.equal(h.messages.filter(m => m.type === 'state').at(-1).state.provider, 'deepseek');
+    assert.equal(h.messages.at(-1).loading, false, 'manual-style spinner settles');
+    assert.equal(clock.timers.size, 0);
+    assert(!h.calls.includes('workbench.action.reloadWindow'));
+  } finally { h.dispose(); }
+});
+
+test('webview readiness replays the provider snapshot after joining an in-progress initial load', async () => {
+  let account;
+  const h = harness({ clock: startupClock(), accountRead: () => new Promise(r => { account = r; }),
+    globalValues: { providerLayout: layout(['deepseek']) } });
+  try {
+    await settle();
+    const before = h.messages.length;
+    const ready = h.receive({ action: 'ready' });
+    account({ configured: true }); await ready;
+    assert(h.messages.slice(before).some(m => m.type === 'state' && m.state.verified));
+    assert(h.messages.slice(before).some(m => m.type === 'apiState' && m.provider === 'deepseek'
+      && m.state.valid && !m.state.loading), 'completed API cards are replayed too');
+    assert.equal(h.calls.filter(c => c.operation === 'refresh').length, 1, 'ready message shares the initial load');
+  } finally { h.dispose(); }
+});
+
+test('independent startup retries never borrow another window provider or readings', async () => {
+  const clock = startupClock(), otherClock = startupClock();
+  const a = harness({ clock, noView: true, statusBar: true, provider: 'deepseek' });
+  const b = harness({ clock: otherClock, noView: true, statusBar: true, provider: 'openrouter', runtimeStatus: { verified: false, provider: null } });
+  try {
+    await settle();
+    assert.equal(clock.timers.size, 0); assert.match(a.statusItems[0].text, /DeepSeek/);
+    await otherClock.fire(5000); await otherClock.fire(10000);
+    assert.equal(b.selector.activeProvider, null); assert.match(b.statusItems[0].text, /Codex Switch/);
+    assert.equal(b.calls.filter(c => c.operation === 'usage').length, 0);
+    assert.equal(a.calls.filter(c => c.operation === 'usage').length, 1);
+  } finally { a.dispose(); b.dispose(); }
+});
+
+test('startup retries defer while a provider action is busy and do not consume either attempt', async () => {
+  const clock = startupClock(), options = { clock, noView: true, statusBar: true,
+    runtimeStatus: { verified: false, provider: null } };
+  const h = harness(options);
+  try {
+    await settle(); h.selector.busy = true;
+    const count = h.calls.length;
+    await clock.fire(5000);
+    assert.equal(h.calls.length, count); assert.equal(h.selector.startupAttempts, 0);
+    h.selector.busy = false;
+    await clock.fire(1000);
+    assert.equal(h.selector.startupAttempts, 1);
+    assert.deepEqual([...clock.timers].map(t => t.delay), [10000]);
+  } finally { h.dispose(); }
+});
+
+test('late unconfirmed startup snapshots cannot erase a newer provider and its native usage', async () => {
+  const h = harness({ noView: true, statusBar: true, clock: startupClock() });
+  try {
+    await settle();
+    const pending = [];
+    h.selector.runtime.status = () => new Promise(r => pending.push(r));
+    const old = h.updateConfiguration(), fresh = h.updateConfiguration();
+    pending[1]({ verified: true, provider: 'openrouter' }); await fresh; await settle();
+    assert.match(h.statusItems[0].text, /OpenRouter USD 2.00/);
+    pending[0]({ verified: false, provider: null }); await old;
+    assert.equal(h.selector.activeProvider, 'openrouter');
+    assert.match(h.statusItems[0].text, /OpenRouter USD 2.00/);
+    h.openView();
+    const latest = h.updateConfiguration(); pending[2]({ verified: true, provider: 'deepseek' }); await latest;
+    const disposed = h.updateConfiguration(); h.dispose();
+    const text = h.statusItems[0].text, messages = h.messages.length;
+    pending[3]({ verified: true, provider: 'openai' }); await disposed;
+    assert.equal(h.statusItems[0].text, text); assert.equal(h.messages.length, messages);
+  } finally { h.dispose(); }
+});
 
 test('accepted native picker events publish the new model without provider network refreshes', async () => {
   const options = { provider: 'deepseek', runtimeStatus: {} };
