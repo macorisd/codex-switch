@@ -155,6 +155,9 @@ def verify_vsix(content, tag):
                         or icon.get('fontCharacter') != '\\' + format(0xE900 + index, 'X')
                         or 'extension/media/status-icons/' + provider + '.svg' not in files):
                     raise ValueError('VSIX is missing provider icon declarations or vector sources')
+        if tuple(map(int, manifest['version'].split('.'))) >= (0, 6, 3):
+            if 'extension/windows-process.js' not in files:
+                raise ValueError('VSIX is missing native Windows process identity support')
 
 
 def checksum(content, name):

@@ -36,9 +36,8 @@ test('conditional settings cleanup preserves JSON comments, other edits, custom 
 test('independent retirement waits for a final live client and restores its late model write without another launch', async t => {
   const root = fixture(t), config = path.join(root, 'config.toml');
   const receipt = path.join(root, 'windows/window-a/runtime.json');
-  // A cold PowerShell on a busy Windows runner can exceed the bounded lookup.
-  // Publish an actual live receipt, rather than testing a missing identity as
-  // though it were a client that the monitor must retain.
+  // Publish an actual live receipt; an unknown creation identity cannot stand
+  // in for the client that the monitor must retain.
   let started;
   for (let attempt = 0; attempt < 3 && !started; attempt++) started = recovery.identity(process.pid);
   assert.ok(started, 'The live-client fixture requires its OS creation identity');
@@ -60,7 +59,8 @@ test('an unavailable OS identity lookup cannot retire a live owner or client', t
   const root = fixture(t), module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../recovery.js'), 'utf8'), {
     module, __dirname, process: { platform: 'win32', pid: process.pid, env: {}, kill: process.kill.bind(process) },
-    require: name => name === 'node:child_process' ? { spawnSync: () => ({ status: 1 }) } : require(name),
+    require: name => name === './windows-process' ? { query: () => null }
+      : name === 'node:child_process' ? { spawnSync: () => ({ status: 1 }) } : require(name),
   });
   const unknown = module.exports;
   recovery.atomic(path.join(root, 'owners', `${process.pid}.json`), {

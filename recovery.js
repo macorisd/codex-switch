@@ -49,10 +49,7 @@ function alive(pid) {
 function identity(pid) {
   try {
     if (process.platform === 'win32') {
-      const script = `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToFileTimeUtc().ToString()`;
-      const result = spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-        ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 3000, windowsHide: true });
-      return result.status === 0 ? result.stdout.trim() : null;
+      return require('./windows-process').query(pid);
     }
     if (process.platform === 'linux') {
       const fields = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop().split(' ');

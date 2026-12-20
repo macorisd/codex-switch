@@ -67,6 +67,30 @@ class WorkspaceTests(unittest.TestCase):
         return ws.prepare({'window': nonce, 'command': sys.executable, 'configuredCommand': None,
                            'ownerPid': os.getpid(), 'cwd': str(self.root)})
 
+    def test_native_identity_source_is_automatically_retained_with_recovery(self):
+        self.prepare()
+        self.assertEqual((s.ROOT / 'windows-process.js').read_bytes(),
+                         (s.SOURCE.parent / 'windows-process.js').read_bytes())
+
+    def test_native_parent_pid_matches_the_os_and_unknown_pid_cannot_match(self):
+        from window_launcher import process_parent
+        self.assertEqual(process_parent(os.getpid()), os.getppid())
+        self.assertIsNone(process_parent(0xffffffff))
+
+    def test_adoption_checks_parent_and_rechecks_creation_identity_before_confirming(self):
+        self.prepare()
+        request = {'window': 'a' * 32, 'pid': 42, 'started': 'creation',
+                   'config': {'model_provider': 'openai'}}
+        with patch('window_launcher.process_identity', return_value='creation'), \
+             patch('window_launcher.process_parent', return_value=None):
+            with self.assertRaisesRegex(ValueError, 'different host'):
+                ws.adopt_client(request)
+        with patch('window_launcher.process_identity', side_effect=['creation', 'reused-pid']), \
+             patch('window_launcher.process_parent', return_value=os.getpid()):
+            with self.assertRaisesRegex(ValueError, 'no longer alive'):
+                ws.adopt_client(request)
+        self.assertFalse((ws.window_directory('a' * 32) / 'runtime.json').exists())
+
     def ordinary(self, state=None):
         prepared = self.prepare()
         record = json.loads((s.ROOT / 'recovery.json').read_text())

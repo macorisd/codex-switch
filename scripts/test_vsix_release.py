@@ -64,7 +64,7 @@ class PackageTests(unittest.TestCase):
             'backend/model_defaults.py', 'node_modules/jsonc-parser/lib/umd/main.js', 'credential-vault.js',
             'backend/credential_bridge.py', 'codex-spawn.js', 'window-entry.js', 'python-runtime.js',
             'client-settings.js', 'codex-adapter.js', 'live-client.js', 'backend/model_observer.py',
-            'usage-service.js', 'usage-status.js', 'media/usage-metrics.js', 'backend/usage_metrics.py']
+            'usage-service.js', 'usage-status.js', 'media/usage-metrics.js', 'backend/usage_metrics.py', 'windows-process.js']
         extras = {'extension/' + name: b'fixture' for name in names}
         for source in (root / 'media/status-icons').iterdir():
             extras['extension/media/status-icons/' + source.name] = source.read_bytes()
@@ -72,6 +72,9 @@ class PackageTests(unittest.TestCase):
         extras['extension/package.json'] = json.dumps(manifest).encode()
         tag = 'v' + manifest['version']
         release.verify_vsix(package(manifest['version'], extra=extras), tag)
+        if tuple(map(int, manifest['version'].split('.'))) >= (0, 6, 3):
+            with self.assertRaisesRegex(ValueError, 'native Windows process identity'):
+                release.verify_vsix(package(manifest['version'], extra={k:v for k,v in extras.items() if k != 'extension/windows-process.js'}), tag)
         for missing in ['extension/usage-status.js', 'extension/backend/usage_metrics.py', 'extension/media/status-icons/openai.svg']:
             with self.assertRaisesRegex(ValueError, 'usage support|icon declarations'):
                 release.verify_vsix(package(manifest['version'], extra={k:v for k,v in extras.items() if k != missing}), tag)
