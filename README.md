@@ -64,6 +64,7 @@ the matching GitHub Release, including its installable VSIX and checksum.
 
 | Version | Changes |
 | --- | --- |
+| 0.6.3 | Use native Windows process identity checks with bounded retries, avoiding PowerShell startup failures during activation and recovery. |
 | [0.6.2](https://github.com/macorisd/codex-switch/releases/tag/v0.6.2) | Retry unconfirmed startup state after 5 and 10 seconds, keep the usage indicator in sync, and reject outdated configuration reads. |
 | 0.6.1 | Synchronize sidebar and status-bar reset countdowns from one shared clock. |
 | [0.6.0](https://github.com/macorisd/codex-switch/releases/tag/v0.6.0) | Show the verified workspace provider's remaining usage in the status bar, share live metrics with its card, and add Z.AI quota and MiMo balance/Token Plan readings. |
@@ -132,6 +133,12 @@ isolated temporary identities and disable installed site-packages.
 Runtime state remains in `~/.codex/provider-switcher` (or under `CODEX_HOME`). Preserve
 `auth.json`, `config.toml`, the encrypted key, and local configuration backups
 when testing provider switches. Never commit credentials or runtime state.
+
+On Windows, process identity checks generate a small native helper automatically
+with the system .NET Framework compiler already used by the launcher. Its source
+ships with the VSIX and retained recovery code. The cache under
+`~/.codex-switch/process-identity` rebuilds automatically when absent; querying it
+needs neither PowerShell nor Python.
 
 See [project decisions](docs/decisions/README.md) for the product and delivery
 rules used by this repository.

@@ -2,7 +2,7 @@
   "name": "codex-provider-switch",
   "displayName": "Codex Switch",
   "description": "Switch Codex between ChatGPT and nine API-key providers from the VS Code sidebar.",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "publisher": "macor-local",
   "license": "GPL-3.0-only",
   "repository": {
@@ -183,6 +183,7 @@
     "backend/window_launcher.cs",
     "backend/model_defaults.py",
     "recovery.js",
+    "windows-process.js",
     "node_modules/jsonc-parser/lib/umd/**",
     "node_modules/jsonc-parser/package.json",
     "node_modules/jsonc-parser/LICENSE.md",

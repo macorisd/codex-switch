@@ -67,6 +67,11 @@ class WorkspaceTests(unittest.TestCase):
         return ws.prepare({'window': nonce, 'command': sys.executable, 'configuredCommand': None,
                            'ownerPid': os.getpid(), 'cwd': str(self.root)})
 
+    def test_native_identity_source_is_automatically_retained_with_recovery(self):
+        self.prepare()
+        self.assertEqual((s.ROOT / 'windows-process.js').read_bytes(),
+                         (s.SOURCE.parent / 'windows-process.js').read_bytes())
+
     def ordinary(self, state=None):
         prepared = self.prepare()
         record = json.loads((s.ROOT / 'recovery.json').read_text())

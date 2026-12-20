@@ -616,6 +616,14 @@ Source: lifecycle proposal approved explicitly by the user, 2026-11-14.
   an installed extension, Python or a later managed executable invocation.
   An unavailable OS creation-identity lookup must retain live ownership and
   locks until verified, rather than authorize cleanup. It never confirms a client.
+- On Windows, query process creation identity through the native Windows API,
+  without starting PowerShell. Generate/cache the small helper automatically
+  using the same installed .NET Framework compiler as the launcher, and retain
+  its source with standalone recovery so disable/uninstall needs neither Python
+  nor the removed extension. Use bounded retries for transient query failures;
+  invalid, inaccessible, exited or still-unknown processes never confirm a client.
+  Test cold creation, missing cache, transient timeouts, permanent failures and
+  PID/start identity compatibility. Source: preventive fix approved, 2026-12-20.
 - The retained launcher and recovery code must work without Python and without
   the removed extension directory. Resolve the current official Codex binary
   from the invoking official extension's PATH, avoiding a pinned extension version.

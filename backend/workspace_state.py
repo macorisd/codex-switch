@@ -232,6 +232,7 @@ def install_launcher(node=None):
     s.atomic(s.ROOT / 'codex-adapter.js', (s.SOURCE.parent / 'codex-adapter.js').read_bytes())
     recovery = s.SOURCE.parent / 'recovery.js'
     s.atomic(s.ROOT / 'recovery.js', recovery.read_bytes())
+    s.atomic(s.ROOT / 'windows-process.js', (s.SOURCE.parent / 'windows-process.js').read_bytes())
     vendor = s.SOURCE.parent / 'node_modules/jsonc-parser/lib/umd'
     for source in vendor.rglob('*.js'):
         destination = s.ROOT / 'jsonc-parser' / source.relative_to(vendor)
