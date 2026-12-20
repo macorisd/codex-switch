@@ -72,6 +72,13 @@ class Selector {
     this.layoutUpdate = Promise.resolve();
     this.activeProvider = null;
     this.viewVisible = false;
+    this.statusRevision = 0;
+    this.statusRequests = 0;
+    this.startupAttempts = 0;
+    context.subscriptions.push({ dispose: () => {
+      this.disposed = true;
+      clearTimeout(this.startupTimer);
+    } });
     this.chatgpt = { loading: true };
     const savedAlerts = context.globalState.get(BALANCE_ALERT_KEY, {});
     this.balanceAlerts = Object.fromEntries(DEFINITIONS.map(p => [p.id, { threshold: balanceAlerts.threshold(savedAlerts?.[p.id]?.threshold) }]));
@@ -108,7 +115,7 @@ class Selector {
     this.usage?.invalidate(id);
   }
   renderUsage(now = Date.now(), publishClock = true) {
-    if (!this.statusBar) return;
+    if (this.disposed || !this.statusBar) return;
     this.usageNow = now;
     const reading = this.refreshUsage?.provider === this.activeProvider
       ? this.refreshUsage.reading : this.usage?.get(this.activeProvider);
@@ -152,6 +159,7 @@ class Selector {
     });
   }
   post(value) {
+    if (this.disposed) return Promise.resolve();
     // Polling publishes one completed snapshot, never intermediate loading data.
     if (this.refreshMessages && ['state', 'apiState', 'chatgpt'].includes(value.type)) {
       this.refreshMessages.set(`${value.type}:${value.provider || ''}`, value);
@@ -188,12 +196,21 @@ class Selector {
     }));
   }
   async update(busy = this.busy) {
+    if (this.disposed) return;
+    const revision = ++this.statusRevision;
+    this.statusRequests++;
     try {
       const local = await this.runtime.status();
+      // Startup, receipt watchers and refreshes can finish out of order. An
+      // earlier unconfirmed snapshot must not erase a later verified client.
+      if (this.disposed || revision !== this.statusRevision) return;
+      const previous = this.activeProvider;
       this.activeProvider = local.verified ? local.provider : null;
+      if (this.activeProvider) clearTimeout(this.startupTimer);
       this.usage?.reconcile();
       this.renderUsage();
-      if (this.activeProvider) void this.usage?.read(this.activeProvider);
+      if (this.activeProvider) void this.usage?.read(this.activeProvider,
+        previous !== this.activeProvider && this.usage?.get(this.activeProvider)?.status === 'unavailable');
       this.selectedProvider = local.selectedProvider;
       const native = local.nativeSelection;
       if (native?.sequence && native.sequence !== this.nativeSequence) {
@@ -206,17 +223,58 @@ class Selector {
           await this.api.publish(native.provider);
         }
       }
+      if (this.disposed || revision !== this.statusRevision) return;
       await this.post({ type: 'state', busy, state: { ...local,
         providers: PROVIDERS.map(p => ({ ...p, iconUri: p.icon && this.view ? this.view.webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'providers', p.icon)).toString() : undefined })), providerLayout: this.providerLayout(), providerLayoutRevision: this.layoutRevision,
         chatgpt: this.chatgpt, balanceAlerts: this.balanceAlerts } });
       this.api.reconcile();
       this.reconcilePolling();
       if (!this.canLoad('openai')) this.stopAccountPolling();
-    } catch { void vscode.window.showErrorMessage('The local Codex configuration could not be read.'); }
+    } catch {
+      if (!this.disposed && revision === this.statusRevision) void vscode.window.showErrorMessage('The local Codex configuration could not be read.');
+    } finally { this.statusRequests--; }
   }
-  async ready() {
-    await this.update();
-    await Promise.allSettled([this.syncAccount(true), this.api.refreshAll(true)]);
+  ready() {
+    if (this.disposed) return Promise.resolve();
+    if (this.readyRequest) return this.readyRequest;
+    this.readyRequest = (async () => {
+      await this.update();
+      if (this.disposed) return;
+      await Promise.allSettled([this.syncAccount(true), this.api.refreshAll(true),
+        this.activeProvider ? this.usage?.read(this.activeProvider) : undefined]);
+    })().finally(() => { this.readyRequest = null; });
+    return this.readyRequest;
+  }
+  async start() {
+    // Keep this outside activate's return promise: Codex may need activation to
+    // finish before it starts its app-server. Wait for actual initial loads,
+    // including the native usage item, before starting the recovery countdown.
+    await this.runtime.prepared;
+    await this.ready();
+    this.scheduleStartupRefresh(5000);
+  }
+  scheduleStartupRefresh(delay) {
+    clearTimeout(this.startupTimer);
+    if (this.disposed || this.activeProvider || this.startupAttempts >= 2) return;
+    this.startupTimer = setTimeout(() => this.refreshStartup(), delay);
+    this.startupTimer.unref?.();
+  }
+  async refreshStartup() {
+    if (this.disposed || this.activeProvider) return;
+    // Do not race an initial load, manual refresh, credential prompt or model
+    // change. Waiting for that work does not consume one of the two attempts.
+    if (this.busy || this.readyRequest || this.statusRequests || this.accountRequest || this.api.pending.size || this.usage?.pending.size) {
+      this.scheduleStartupRefresh(1000);
+      return;
+    }
+    this.startupAttempts++;
+    try {
+      if (this.viewVisible) await this.syncAll();
+      else {
+        await this.update();
+        if (!this.disposed && this.activeProvider) await this.usage?.read(this.activeProvider, true);
+      }
+    } finally { this.scheduleStartupRefresh(10000); }
   }
   stopAccountPolling() { this.accountAbort?.abort(); }
   syncAccount(manual = false) {
@@ -253,7 +311,7 @@ class Selector {
     finally { this.busy = false; }
   }
   async syncAll(manual = true) {
-    if (this.busy || !this.viewVisible) return;
+    if (this.disposed || this.busy || !this.viewVisible) return;
     // Do not start a poll over startup or an explicit credential/model action.
     if (!manual && (this.accountRequest || this.api.pending.size)) return;
     this.busy = true;
@@ -264,7 +322,8 @@ class Selector {
     try {
       await this.post({ type: 'syncLoading', loading: true, quiet: !manual });
       await this.update();
-      await Promise.allSettled([this.syncAccount(manual), this.api.refreshAll(manual)]);
+      await Promise.allSettled([this.syncAccount(manual), this.api.refreshAll(manual),
+        this.activeProvider ? this.usage?.read(this.activeProvider, manual) : undefined]);
       // Provider management stays available; include any newly enabled provider.
       while (this.accountRequest || this.api.pending.size) {
         await Promise.allSettled([this.accountRequest, ...this.api.pending.values()]);
@@ -283,7 +342,14 @@ class Selector {
   }
   async run(message) {
     if (!message || typeof message.action !== 'string') return;
-    if (message.action === 'ready') { this.statusBar?.setTimeZone(message.timeZone); this.renderUsage(); return this.ready(); }
+    if (message.action === 'ready') {
+      this.statusBar?.setTimeZone(message.timeZone); this.renderUsage();
+      await this.ready();
+      // The first host snapshot can precede script readiness. Always replay it
+      // to the ready webview, even when it joined a load already in progress.
+      await this.update();
+      return Promise.allSettled(DEFINITIONS.filter(p => this.canLoad(p.id)).map(p => this.api.publish(p.id)));
+    }
     if (message.action === 'reloadWindow' && !this.busy) return this.runtime.reload();
     if (message.action === 'repairWindow' && !this.busy) return this.runtime.repair();
     if (message.action === 'saveProviderLayout') return this.saveProviderLayout(message.layout, message.revision);
@@ -448,7 +514,8 @@ function activate(context) {
   }));
   // VS Code waits for eager activation before onStartupFinished consumers.
   // Do not await opening a view here: that can recursively activate Codex.
-  void runtime.prepared.then(() => { if (selector.usage) void selector.update(); return runtime.openPendingChat(); });
+  void selector.start();
+  void runtime.prepared.then(() => runtime.openPendingChat());
   return runtime.prepared;
 }
 

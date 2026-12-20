@@ -61,6 +61,15 @@ Source: explicit multi-window bug report and requested behavior, 2026-11-14.
   switching in either without affecting the other, reopening and persistence,
   and consistency of the sidebar with the client state it actually verifies.
 - The workspace-isolation investigation used terminal, tests and non-UI APIs.
+- After extension preparation and the initial configuration/account/provider
+  loads settle, allow 5 seconds for a verified provider. If still unconfirmed,
+  refresh Codex Switch's state and usage automatically; if that completes
+  without confirmation, wait 10 seconds and refresh once more. These are two
+  bounded state refreshes, never workbench reloads or provider switches. Stop
+  when confirmed or disposed, avoid overlapping startup/manual/provider work,
+  and also recover the native usage item when the sidebar is closed. Retain
+  explicit unknown state when confirmation cannot be obtained; never infer it
+  from a saved selection. Source: recurring startup report, 2026-12-20.
 
 Implementation approved in the 0.5.0 workspace-isolation PLAN, 2026-11-14:
 
