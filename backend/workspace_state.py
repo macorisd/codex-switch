@@ -345,24 +345,17 @@ def prepare(request):
 
 def adopt_client(request):
     """Confirm only the exact initialized child queried through its own pipe."""
-    from window_launcher import process_identity
+    from window_launcher import process_identity, process_parent
     binding = read(window_directory(request['window']) / 'binding.json', {})
     pid = request.get('pid')
     started = request.get('started')
     if not isinstance(pid, int) or not started or process_identity(pid) != started:
         raise ValueError('Client is no longer alive')
-    if sys.platform == 'win32':
-        shell = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-        result = subprocess.run([str(shell), '-NoProfile', '-NonInteractive', '-Command',
-            '(Get-CimInstance Win32_Process -Filter "ProcessId=' + str(pid) + '").ParentProcessId'],
-            capture_output=True, text=True, timeout=5, creationflags=0x08000000)
-        parent = int(result.stdout.strip())
-    elif sys.platform.startswith('linux'):
-        parent = int(Path('/proc/' + str(pid) + '/stat').read_text().split(') ').pop().split()[1])
-    else:
-        parent = int(subprocess.check_output(['ps', '-o', 'ppid=', '-p', str(pid)], text=True, timeout=5).strip())
+    parent = process_parent(pid)
     if parent != binding.get('ownerPid'):
         raise ValueError('Client belongs to a different host')
+    if process_identity(pid) != started:
+        raise ValueError('Client is no longer alive')
     config = request.get('config', {})
     provider, model = config.get('model_provider') or 'openai', config.get('model') or ''
     if not isinstance(provider, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', provider) or not isinstance(model, str) or len(model) > 512:

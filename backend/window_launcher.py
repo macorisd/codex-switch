@@ -120,6 +120,53 @@ def process_identity(pid):
         return None
 
 
+def process_parent(pid):
+    """Read only the native parent PID; no shell startup on Windows."""
+    if not isinstance(pid, int) or pid <= 0 or pid > 0xffffffff:
+        return None
+    try:
+        if sys.platform == 'win32':
+            import ctypes
+            from ctypes import wintypes
+            class Entry(ctypes.Structure):
+                _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD),
+                    ('th32ProcessID', wintypes.DWORD), ('th32DefaultHeapID', ctypes.c_size_t),
+                    ('th32ModuleID', wintypes.DWORD), ('cntThreads', wintypes.DWORD),
+                    ('th32ParentProcessID', wintypes.DWORD), ('pcPriClassBase', wintypes.LONG),
+                    ('dwFlags', wintypes.DWORD), ('szExeFile', wintypes.WCHAR * 260)]
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+            kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+            for name in ('Process32FirstW', 'Process32NextW'):
+                function = getattr(kernel, name)
+                function.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+                function.restype = wintypes.BOOL
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            for attempt in range(3):
+                snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS only.
+                if snapshot == ctypes.c_void_p(-1).value or snapshot is None:
+                    if ctypes.get_last_error() == 24:  # ERROR_BAD_LENGTH: retry a transient snapshot failure.
+                        continue
+                    return None
+                try:
+                    entry = Entry()
+                    entry.dwSize = ctypes.sizeof(entry)
+                    found = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+                    while found:
+                        if entry.th32ProcessID == pid:
+                            return entry.th32ParentProcessID
+                        found = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+                    return None
+                finally:
+                    kernel.CloseHandle(snapshot)
+            return None
+        if sys.platform.startswith('linux'):
+            return int(Path('/proc/' + str(pid) + '/stat').read_text().rsplit(') ', 1)[1].split()[1])
+        return int(subprocess.check_output(['ps', '-o', 'ppid=', '-p', str(pid)], text=True, timeout=5).strip())
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
 def atomic(path, value):
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix='.tmp')
     try:
