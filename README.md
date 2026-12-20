@@ -64,7 +64,7 @@ the matching GitHub Release, including its installable VSIX and checksum.
 
 | Version | Changes |
 | --- | --- |
-| 0.6.3 | Use native Windows process identity checks with bounded retries, avoiding PowerShell startup failures during activation and recovery. |
+| [0.6.3](https://github.com/macorisd/codex-switch/releases/tag/v0.6.3) | Use native Windows process identity checks with bounded retries, avoiding PowerShell startup failures during activation and recovery. |
 | [0.6.2](https://github.com/macorisd/codex-switch/releases/tag/v0.6.2) | Retry unconfirmed startup state after 5 and 10 seconds, keep the usage indicator in sync, and reject outdated configuration reads. |
 | 0.6.1 | Synchronize sidebar and status-bar reset countdowns from one shared clock. |
 | [0.6.0](https://github.com/macorisd/codex-switch/releases/tag/v0.6.0) | Show the verified workspace provider's remaining usage in the status bar, share live metrics with its card, and add Z.AI quota and MiMo balance/Token Plan readings. |
